@@ -1,0 +1,78 @@
+"""One CORP collection run: public economic and finance data as CSV, uploaded to joseph@irtranscripts.com
+Drive under "CORP/<category>/Folder N (Documents a-b)/<n> - <label>.csv".
+
+Environment: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN (Drive, joseph's account),
+FRED_API_KEY, SEC_USER_AGENT, RUN_MINUTES (budget), DRY_RUN=true (write locally only, no Drive calls),
+KINDS (comma list of fred,treasury,worldbank,sec), OUT_DIR (dry-run output folder).
+"""
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+
+from models.store import Store as DriveStore
+
+from . import sources
+
+START = time.time()
+BUDGET = float(os.environ.get('RUN_MINUTES', '50')) * 60
+DRY = os.environ.get('DRY_RUN', 'false') == 'true'
+OUT = Path(os.environ.get('OUT_DIR', 'samples/corp'))
+KINDS = [k.strip() for k in os.environ.get('KINDS', 'fred,treasury,worldbank,sec').split(',') if k.strip()]
+stores = {}
+
+
+def safe(label):
+    return re.sub(r'\s+', ' ', re.sub(r'[\\/:*?"<>|\x00-\x1f]', ' ', label)).strip()[:150]
+
+
+def store_for(category):
+    if category not in stores:
+        slug = re.sub(r'[^a-z0-9]+', '-', category.lower()).strip('-')
+        s = DriveStore(root_name=f'CORP/{category}', private_name='CORP - private', dry_run=False,
+                       app=f'irt-corp-{slug}', state_name='state.json.gz')
+        s.done = s.uploaded_keys()
+        s.next_n = s.max_number() + 1
+        stores[category] = s
+    return stores[category]
+
+
+def run():
+    counts = {}
+    gens = {
+        'fred': lambda: sources.fred(os.environ.get('FRED_API_KEY', '')),
+        'treasury': sources.treasury,
+        'worldbank': sources.worldbank,
+        'sec': sources.sec,
+    }
+    for kind in KINDS:
+        for item in gens[kind]():
+            if time.time() - START > BUDGET:
+                print('budget reached')
+                return counts
+            if DRY:
+                path = OUT / safe(item.category) / (safe(item.label) + '.csv')
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(item.text, encoding='utf-8')
+                counts[item.category] = counts.get(item.category, 0) + 1
+                continue
+            s = store_for(item.category)
+            if item.key in s.done:
+                continue
+            with tempfile.NamedTemporaryFile('w', suffix='.csv', delete=False, encoding='utf-8') as tmp:
+                tmp.write(item.text)
+            try:
+                name = s.upload(tmp.name, s.next_n, safe(item.label), 'csv', item.key, item.category)
+            finally:
+                os.unlink(tmp.name)
+            s.done.add(item.key)
+            s.next_n += 1
+            counts[item.category] = counts.get(item.category, 0) + 1
+            print('uploaded', item.category, '|', name)
+    return counts
+
+
+if __name__ == '__main__':
+    result = run()
+    print('done', result, f'{(time.time() - START) / 60:.1f} min')
