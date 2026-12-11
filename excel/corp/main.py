@@ -42,8 +42,20 @@ def store_for(category):
     return stores[category]
 
 
+def account_fingerprint():
+    """Hashed permission id of the Drive account in use (logged so a run can be matched to an account, no e-mail)."""
+    import hashlib
+    from googleapiclient.discovery import build
+    from models.store import credentials
+    d = build('drive', 'v3', credentials=credentials(), cache_discovery=False)
+    pid = d.about().get(fields='user/permissionId').execute()['user']['permissionId']
+    print('drive account fingerprint', hashlib.sha256(pid.encode()).hexdigest()[:10])
+
+
 def run():
     counts = {}
+    if not DRY:
+        account_fingerprint()
     gens = {
         'fred': lambda: sources.fred(os.environ.get('FRED_API_KEY', '')),
         'treasury': sources.treasury,
