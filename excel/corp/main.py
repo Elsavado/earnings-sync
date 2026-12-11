@@ -11,9 +11,13 @@ import tempfile
 import time
 from pathlib import Path
 
+import models.store as _shared_store
 from models.store import Store as DriveStore
 
 from . import sources
+
+# The shared store's MIME table has no CSV entry; add it here rather than change the shared module.
+_shared_store.MIME.setdefault('csv', 'text/csv')
 
 START = time.time()
 BUDGET = float(os.environ.get('RUN_MINUTES', '50')) * 60
