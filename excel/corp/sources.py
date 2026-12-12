@@ -200,7 +200,8 @@ OIL_DICTIONARY = [
     ('revenue_growth_pct', 'Revenue change vs previous fiscal year, percent', 'derived'),
     ('net_margin_pct', 'Net income / revenue, percent', 'derived'),
     ('roe_pct', 'Net income / equity at fiscal year end, percent', 'derived'),
-    ('target_next_year_net_income_usd', 'TARGET: net income of the following fiscal year, USD. Rows without a next year are dropped.', 'derived'),
+    ('target_next_year_net_income_usd', 'TARGET: net income of the following fiscal year, USD. Blank on the forecast row.', 'derived'),
+    ('split', 'train = target known; forecast = latest year, to predict the next fiscal year', 'derived'),
 ]
 
 
@@ -216,7 +217,8 @@ def _brent_annual():
 
 
 def _latest_facts(concept_map, concept, duration):
-    """Latest-filed value for each fiscal-year end of an ifrs-full concept (restated comparatives are superseded)."""
+    """First-reported value for each fiscal-year end of an ifrs-full concept. Later filings restate older years
+    (BP's 2022 report restated 2019 revenue), so the first report is used: it is what was known at the time."""
     from datetime import date as _d
     out = {}
     for unit, items in concept_map.get(concept, {}).get('units', {}).items():
@@ -230,7 +232,7 @@ def _latest_facts(concept_map, concept, duration):
                 if not 360 <= days <= 370:
                     continue
             prev = out.get(f['end'])
-            if prev is None or f['filed'] > prev['filed']:
+            if prev is None or f['filed'] < prev['filed']:
                 out[f['end']] = f
     return {end: f['val'] for end, f in out.items()}
 
@@ -272,7 +274,8 @@ def oil_majors(as_of):
                 'target_next_year_net_income_usd': nxt if nxt is not None else '',
             })
         time.sleep(0.3)
-    rows = [r for r in rows if r['target_next_year_net_income_usd'] != '']
+    for r in rows:  # the latest year has no next year yet: kept as a forecast row, not used for training
+        r['split'] = 'train' if r['target_next_year_net_income_usd'] != '' else 'forecast'
     cols = list(rows[0].keys())
     panel = _csv([[r[c] for c in cols] for r in rows], cols)
     dictionary = _csv(OIL_DICTIONARY + [('as_of', f'Date the data was pulled: {as_of}. Filings and prices are final up to this date.', 'run date')],

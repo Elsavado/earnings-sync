@@ -24,7 +24,7 @@ START = time.time()
 BUDGET = float(os.environ.get('RUN_MINUTES', '50')) * 60
 DRY = os.environ.get('DRY_RUN', 'false') == 'true'
 OUT = Path(os.environ.get('OUT_DIR', 'samples/corp'))
-KINDS = [k.strip() for k in os.environ.get('KINDS', 'fred,treasury,worldbank,sec,oil').split(',') if k.strip()]
+KINDS = [k.strip() for k in os.environ.get('KINDS', 'fred,treasury,worldbank,sec,oil,oilmodel').split(',') if k.strip()]
 stores = {}
 
 
@@ -53,6 +53,15 @@ def account_fingerprint():
     print('drive account fingerprint', hashlib.sha256(pid.encode()).hexdigest()[:10])
 
 
+def oil_model_items(as_of):
+    from . import oilmodel
+    panel = next(sources.oil_majors(as_of))
+    items, summary, detail = oilmodel.run(panel.text, as_of)
+    print(summary.to_string(index=False))
+    print(detail.to_string(index=False))
+    yield from items
+
+
 def run():
     counts = {}
     if not DRY:
@@ -63,6 +72,7 @@ def run():
         'worldbank': sources.worldbank,
         'sec': sources.sec,
         'oil': lambda: sources.oil_majors(date.today().isoformat()),
+        'oilmodel': lambda: oil_model_items(date.today().isoformat()),
     }
     for kind in KINDS:
         for item in gens[kind]():
