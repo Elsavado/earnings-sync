@@ -64,6 +64,7 @@ def run(panel_text, as_of):
     bt['abs_error_usd_m'] = (bt.predicted_next_year - bt.actual_next_year).abs()
     bt['direction_hit'] = (np.sign(bt.predicted_next_year - bt.current_net_income) ==
                            np.sign(bt.actual_next_year - bt.current_net_income))
+    bt['direction_hit'] = bt.direction_hit.astype(float)
     bt.loc[bt.method == 'persistence', 'direction_hit'] = np.nan  # it never predicts a change, so direction is not defined
 
     summary = []
