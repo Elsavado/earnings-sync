@@ -197,6 +197,10 @@ OIL_DICTIONARY = [
     ('brent_avg_usd', 'Average Brent spot price over the calendar year, USD per barrel (daily, drops days with no value)', 'FRED DCOILBRENTEU (St. Louis Fed)'),
     ('brent_avg_prev_usd', 'Brent average of the previous calendar year', 'derived'),
     ('brent_change_pct', 'Change in Brent average vs previous year, percent', 'derived'),
+    ('wti_avg_usd', 'WTI spot price, calendar-year average, USD per barrel', 'FRED DCOILWTICO'),
+    ('henry_hub_avg_usd', 'Henry Hub natural gas spot, calendar-year average, USD per MMBtu', 'FRED DHHNGSP'),
+    ('usd_broad_index_avg', 'Broad trade-weighted US dollar index, calendar-year average', 'FRED DTWEXBGS'),
+    ('us10y_avg_pct', 'US 10-year Treasury yield, calendar-year average, percent', 'FRED DGS10'),
     ('revenue_growth_pct', 'Revenue change vs previous fiscal year, percent', 'derived'),
     ('net_margin_pct', 'Net income / revenue, percent', 'derived'),
     ('roe_pct', 'Net income / equity at fiscal year end, percent', 'derived'),
@@ -205,8 +209,9 @@ OIL_DICTIONARY = [
 ]
 
 
-def _brent_annual():
-    text = _get('https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU').text
+def _fred_annual(series_id):
+    """Calendar-year average of a FRED daily/monthly series, from the public CSV download (no key)."""
+    text = _get(f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}').text
     by_year = {}
     for line in text.splitlines()[1:]:
         d, _, v = line.partition(',')
@@ -214,6 +219,10 @@ def _brent_annual():
             continue
         by_year.setdefault(int(d[:4]), []).append(float(v))
     return {y: sum(vals) / len(vals) for y, vals in by_year.items()}
+
+
+def _brent_annual():
+    return _fred_annual('DCOILBRENTEU')
 
 
 def _latest_facts(concept_map, concept, duration):
@@ -242,6 +251,8 @@ def oil_majors(as_of):
     tickers = _sec_tickers()
     brent = _brent_annual()
     rows, dict_rows = [], []
+    macro = {'wti_avg_usd': _fred_annual('DCOILWTICO'), 'henry_hub_avg_usd': _fred_annual('DHHNGSP'),
+             'usd_broad_index_avg': _fred_annual('DTWEXBGS'), 'us10y_avg_pct': _fred_annual('DGS10')}
     for ticker, name, is_bp in OIL_COMPANIES:
         cik = tickers[ticker][0]
         facts = _get(f'https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json', headers=ua).json()
@@ -272,6 +283,10 @@ def oil_majors(as_of):
                 'net_margin_pct': round(ni / rev * 100, 2) if rev and ni is not None else '',
                 'roe_pct': round(ni / eq * 100, 2) if eq and ni is not None else '',
                 'target_next_year_net_income_usd': nxt if nxt is not None else '',
+                'wti_avg_usd': round(macro['wti_avg_usd'][yi], 2) if yi in macro['wti_avg_usd'] else '',
+                'henry_hub_avg_usd': round(macro['henry_hub_avg_usd'][yi], 2) if yi in macro['henry_hub_avg_usd'] else '',
+                'usd_broad_index_avg': round(macro['usd_broad_index_avg'][yi], 2) if yi in macro['usd_broad_index_avg'] else '',
+                'us10y_avg_pct': round(macro['us10y_avg_pct'][yi], 3) if yi in macro['us10y_avg_pct'] else '',
             })
         time.sleep(0.3)
     for r in rows:  # the latest year has no next year yet: kept as a forecast row, not used for training
