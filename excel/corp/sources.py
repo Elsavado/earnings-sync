@@ -169,3 +169,115 @@ def sec():
             yield Item('Company Financials (SEC XBRL)', f'{t} {entity} - XBRL facts', f'sec:{t}',
                        _csv(rows, SEC_HEADER))
         time.sleep(0.2)
+
+
+# --- Oil majors: annual panel for Shell and BP (ML training table) -------------------------------
+# Shell and BP file under IFRS (namespace ifrs-full), annually (20-F). Quarterly figures are not in XBRL for them.
+OIL_COMPANIES = [('SHEL', 'Shell plc', 0), ('BP', 'BP PLC', 1)]
+OIL_FLOWS = {  # duration facts: full fiscal year only
+    'revenue_usd': 'Revenue',
+    'net_income_usd': 'ProfitLossAttributableToOwnersOfParent',
+    'operating_cash_flow_usd': 'CashFlowsFromUsedInOperatingActivities',
+    'investing_cash_flow_usd': 'CashFlowsFromUsedInInvestingActivities',
+}
+OIL_STOCKS = {  # instant facts: balance sheet at fiscal year end
+    'assets_usd': 'Assets',
+    'equity_usd': 'Equity',
+}
+OIL_DICTIONARY = [
+    ('company', 'Shell plc or BP PLC', 'SEC EDGAR XBRL companyfacts'),
+    ('fiscal_year', 'Fiscal year (calendar year; both companies end 31 December)', 'SEC EDGAR XBRL'),
+    ('is_bp', '1 for BP, 0 for Shell', 'derived'),
+    ('revenue_usd', 'Revenue, full fiscal year, USD (ifrs-full Revenue)', 'SEC EDGAR XBRL, 20-F'),
+    ('net_income_usd', 'Profit attributable to owners of the parent, USD', 'SEC EDGAR XBRL, 20-F'),
+    ('operating_cash_flow_usd', 'Cash flows from operating activities, USD', 'SEC EDGAR XBRL, 20-F'),
+    ('investing_cash_flow_usd', 'Cash flows from investing activities, USD (proxy for capex; IFRS capex is not tagged)', 'SEC EDGAR XBRL, 20-F'),
+    ('assets_usd', 'Total assets at fiscal year end, USD', 'SEC EDGAR XBRL, 20-F'),
+    ('equity_usd', 'Total equity at fiscal year end, USD', 'SEC EDGAR XBRL, 20-F'),
+    ('brent_avg_usd', 'Average Brent spot price over the calendar year, USD per barrel (daily, drops days with no value)', 'FRED DCOILBRENTEU (St. Louis Fed)'),
+    ('brent_avg_prev_usd', 'Brent average of the previous calendar year', 'derived'),
+    ('brent_change_pct', 'Change in Brent average vs previous year, percent', 'derived'),
+    ('revenue_growth_pct', 'Revenue change vs previous fiscal year, percent', 'derived'),
+    ('net_margin_pct', 'Net income / revenue, percent', 'derived'),
+    ('roe_pct', 'Net income / equity at fiscal year end, percent', 'derived'),
+    ('target_next_year_net_income_usd', 'TARGET: net income of the following fiscal year, USD. Rows without a next year are dropped.', 'derived'),
+]
+
+
+def _brent_annual():
+    text = _get('https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU').text
+    by_year = {}
+    for line in text.splitlines()[1:]:
+        d, _, v = line.partition(',')
+        if not v or v.strip() in ('', '.'):
+            continue
+        by_year.setdefault(int(d[:4]), []).append(float(v))
+    return {y: sum(vals) / len(vals) for y, vals in by_year.items()}
+
+
+def _latest_facts(concept_map, concept, duration):
+    """Latest-filed value for each fiscal-year end of an ifrs-full concept (restated comparatives are superseded)."""
+    from datetime import date as _d
+    out = {}
+    for unit, items in concept_map.get(concept, {}).get('units', {}).items():
+        for f in items:
+            if f.get('fp') != 'FY' or not f.get('form', '').startswith('20-F'):
+                continue
+            if duration:
+                if not f.get('start'):
+                    continue
+                days = (_d.fromisoformat(f['end']) - _d.fromisoformat(f['start'])).days
+                if not 360 <= days <= 370:
+                    continue
+            prev = out.get(f['end'])
+            if prev is None or f['filed'] > prev['filed']:
+                out[f['end']] = f
+    return {end: f['val'] for end, f in out.items()}
+
+
+def oil_majors(as_of):
+    ua = {'User-Agent': UA}
+    tickers = _sec_tickers()
+    brent = _brent_annual()
+    rows, dict_rows = [], []
+    for ticker, name, is_bp in OIL_COMPANIES:
+        cik = tickers[ticker][0]
+        facts = _get(f'https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json', headers=ua).json()
+        ifrs = facts['facts']['ifrs-full']
+        series = {}
+        for col, concept in OIL_FLOWS.items():
+            series[col] = {end[:4]: v for end, v in _latest_facts(ifrs, concept, True).items()}
+        for col, concept in OIL_STOCKS.items():
+            series[col] = {end[:4]: v for end, v in _latest_facts(ifrs, concept, False).items()}
+        years = sorted(set(series['revenue_usd']) & set(series['net_income_usd']))
+        for y in years:
+            yi = int(y)
+            get = lambda c, yy=y: series[c].get(yy)
+            rev, ni, eq = get('revenue_usd'), get('net_income_usd'), get('equity_usd')
+            nxt = series['net_income_usd'].get(str(yi + 1))
+            prev_rev = series['revenue_usd'].get(str(yi - 1))
+            b, bp = brent.get(yi), brent.get(yi - 1)
+            rows.append({
+                'company': name, 'fiscal_year': yi, 'is_bp': is_bp,
+                'revenue_usd': rev, 'net_income_usd': ni,
+                'operating_cash_flow_usd': get('operating_cash_flow_usd'),
+                'investing_cash_flow_usd': get('investing_cash_flow_usd'),
+                'assets_usd': get('assets_usd'), 'equity_usd': eq,
+                'brent_avg_usd': round(b, 2) if b else '',
+                'brent_avg_prev_usd': round(bp, 2) if bp else '',
+                'brent_change_pct': round((b / bp - 1) * 100, 2) if b and bp else '',
+                'revenue_growth_pct': round((rev / prev_rev - 1) * 100, 2) if rev and prev_rev else '',
+                'net_margin_pct': round(ni / rev * 100, 2) if rev and ni is not None else '',
+                'roe_pct': round(ni / eq * 100, 2) if eq and ni is not None else '',
+                'target_next_year_net_income_usd': nxt if nxt is not None else '',
+            })
+        time.sleep(0.3)
+    rows = [r for r in rows if r['target_next_year_net_income_usd'] != '']
+    cols = list(rows[0].keys())
+    panel = _csv([[r[c] for c in cols] for r in rows], cols)
+    dictionary = _csv(OIL_DICTIONARY + [('as_of', f'Date the data was pulled: {as_of}. Filings and prices are final up to this date.', 'run date')],
+                      ['column', 'description', 'source'])
+    yield Item('Oil Majors Forecasting Dataset', f'Shell and BP annual panel with Brent prices, as of {as_of}',
+               f'oilmajors:panel:{as_of}', panel)
+    yield Item('Oil Majors Forecasting Dataset', f'Data dictionary for the Shell and BP panel, as of {as_of}',
+               f'oilmajors:dict:{as_of}', dictionary)

@@ -7,6 +7,7 @@ KINDS (comma list of fred,treasury,worldbank,sec), OUT_DIR (dry-run output folde
 """
 import os
 import re
+from datetime import date
 import tempfile
 import time
 from pathlib import Path
@@ -23,7 +24,7 @@ START = time.time()
 BUDGET = float(os.environ.get('RUN_MINUTES', '50')) * 60
 DRY = os.environ.get('DRY_RUN', 'false') == 'true'
 OUT = Path(os.environ.get('OUT_DIR', 'samples/corp'))
-KINDS = [k.strip() for k in os.environ.get('KINDS', 'fred,treasury,worldbank,sec').split(',') if k.strip()]
+KINDS = [k.strip() for k in os.environ.get('KINDS', 'fred,treasury,worldbank,sec,oil').split(',') if k.strip()]
 stores = {}
 
 
@@ -61,6 +62,7 @@ def run():
         'treasury': sources.treasury,
         'worldbank': sources.worldbank,
         'sec': sources.sec,
+        'oil': lambda: sources.oil_majors(date.today().isoformat()),
     }
     for kind in KINDS:
         for item in gens[kind]():
