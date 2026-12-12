@@ -74,7 +74,10 @@ def run():
         'oil': lambda: sources.oil_majors(date.today().isoformat()),
         'oilmodel': lambda: oil_model_items(date.today().isoformat()),
     }
-    for kind in KINDS:
+    if 'slots' in KINDS:
+        from . import slots
+        slots.run(dry=DRY, out_dir=str(OUT / 'vendor'), budget_s=BUDGET, log=print)
+    for kind in [k for k in KINDS if k in gens]:
         for item in gens[kind]():
             if time.time() - START > BUDGET:
                 print('budget reached')
