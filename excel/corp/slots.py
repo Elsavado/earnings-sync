@@ -25,7 +25,7 @@ APP = 'irt-corp-vendor-samples'
 MAX_BYTES = 150 * 1024 * 1024
 TODAY = date.today().isoformat()
 
-MIME = {'csv': 'text/csv', 'json': 'application/json', 'xls': 'application/vnd.ms-excel',
+MIME = {'md': 'text/markdown', 'csv': 'text/csv', 'json': 'application/json', 'xls': 'application/vnd.ms-excel',
         'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'zip': 'application/zip',
         'html': 'text/html', 'txt': 'text/plain', 'pdf': 'application/pdf'}
 SIGNATURE = {'xls': (b'\xd0\xcf\x11\xe0', b'PK'), 'xlsx': (b'PK',), 'zip': (b'PK',), 'pdf': (b'%PDF',)}
@@ -295,10 +295,19 @@ def _one(task, slot, dry, out_dir, up, seen, log):
             log(results[-1][:160])
     elif slot in POINTERS:
         results.append('pointer: ' + POINTERS[slot])
-    elif slot.startswith('Supplementary'):
-        results.append(NOTE_SUPP)
     else:
-        results.append(NOTE_NONE)
+        # no public source: a synthetic stand-in, labelled SYNTHETIC in its name and banner (see synthetic.py)
+        from . import synthetic
+        results.append(NOTE_SUPP if slot.startswith('Supplementary') else NOTE_NONE)
+        fname, ext, data = synthetic.make(task, slot)
+        if dry:
+            p = os.path.join(out_dir, *[_short(x) for x in [ROOT, task, slot]], fname[:60])
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, 'wb').write(data)
+            results.append(f'stored synthetic stand-in: {fname}')
+        else:
+            status = up.upload(up.path([task, slot]), fname, data, ext, key=f'synth|{task}|{slot}')
+            results.append(f'{status}: synthetic stand-in {fname} (invented, not a real record)')
     rows = [(r, '') for r in results]
     if dry:
         p = os.path.join(out_dir, *[_short(x) for x in [ROOT, task, slot]], 'SOURCES.csv')
