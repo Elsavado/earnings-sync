@@ -89,7 +89,7 @@ SOURCES = {
     'Technology cost assumptions and fuel prices': [fred('DHHNGSP', 'Henry Hub gas'), fred('DCOILWTICO', 'WTI oil'),
                                                     ('https://thedocs.worldbank.org/en/doc/18675f1d1639c7a34d463f59263ba0a2-0050012025/related/CMO-Historical-Data-Monthly.xlsx',
                                                      'World Bank Pink Sheet commodity prices, monthly', 'xlsx', WB)],
-    'Proposed rule or bill text': [('https://www.federalregister.gov/api/v1/documents.json?conditions[type][]=PROPOSEDRULE&per_page=100&order=newest',
+    'Proposed rule or bill text': [('https://www.federalregister.gov/api/v1/documents.json?conditions[type][]=PRORULE&per_page=100&order=newest',
                                     'Federal Register proposed rules, latest 100 (metadata and links)', 'json', FR)],
     'Market prices, dividends, betas and analyst growth': None,
     'Yield series': [fred('DGS30', '30-year Treasury'), fred('BAA10Y', 'Baa spread 10y')],
@@ -175,6 +175,8 @@ def _valid(data, ext):
         return False
     if ext in SIGNATURE:
         return any(data.startswith(sig) for sig in SIGNATURE[ext])
+    if ext == 'json' and (len(data) < 200 or b'"count":0' in data):
+        return False  # an API that answers with an error or an empty result is not a file
     if ext in ('csv', 'txt', 'json'):
         return b'<html' not in data[:300].lower()
     return True
